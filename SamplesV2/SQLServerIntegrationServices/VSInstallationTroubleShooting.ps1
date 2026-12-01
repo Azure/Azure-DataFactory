@@ -74,6 +74,28 @@ if ($logFile.Name -match "VSTA2022.*\.log$") {
     Write-Host "Install Microsoft Visual Studio Tools for Applications 2022 from https://www.microsoft.com/download/details.aspx?id=105123 then reinstall SSIS."
 }
 
+# The setup can succeed while the nested BIShared extension (c38f38c8-d545-467c-b30f-2a021690d56b), which SSIS depends on,
+# has been removed as an orphaned component. The SSIS extension then shows as disabled in Manage Extensions, cannot be
+# enabled, and SSIS projects show as "incompatible". No error is logged, so check the installed files directly.
+$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+$vsixInstaller = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\resources\app\ServiceHub\Services\Microsoft.VisualStudio.Setup.Service\VSIXInstaller\VSIXInstaller.exe"
+if (Test-Path $vswhere) {
+    $instances = & $vswhere -all -prerelease -format json | ConvertFrom-Json
+    foreach ($instance in $instances) {
+        $extensionsPath = Join-Path $instance.installationPath "Common7\IDE\CommonExtensions\Microsoft"
+        $sharedVsix = Join-Path $extensionsPath "SSIS\Shared\Microsoft.DataTools.Shared.vsix"
+        $biSharedManifest = Join-Path $extensionsPath "BIShared\extension.vsixmanifest"
+        if ((Test-Path $sharedVsix) -and -not (Test-Path $biSharedManifest)) {
+            Write-Warning "SSIS is installed in $($instance.displayName) ($($instance.installationPath)), but its dependency BIShared is missing."
+            Write-Host "The SSIS extension cannot be enabled until BIShared is reinstalled. Close Visual Studio, then run the following commands in an elevated command prompt:"
+            Write-Host "`"$vsixInstaller`" /q /admin /instanceIds:$($instance.instanceId) `"$sharedVsix`""
+            Write-Host "`"$(Join-Path $instance.installationPath 'Common7\IDE\devenv.exe')`" /updateconfiguration"
+            Write-Host "Then enable the SSIS extension in Extensions > Manage Extensions and restart Visual Studio."
+            $errorDetected = $true
+        }
+    }
+}
+
 if (-not $errorDetected) {
     Write-Warning "Open $($logFile.Name) to see more detail first"
     Write-Host "If you can't resolve the errors, email $logFile to ssistoolsfeedbacks@microsoft.com for troubleshooting."
